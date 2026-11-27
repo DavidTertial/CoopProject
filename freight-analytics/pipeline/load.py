@@ -8,14 +8,20 @@ Objects created:
   - dq_log              : one row per pipeline run with data-quality counts (appended)
   - v_carrier_scorecard : view — on-time %, avg delay, volume per carrier
   - v_lane_performance  : view — region-to-region lane KPIs
+  - fact_shipments + dim_date / dim_location / dim_carrier /
+    dim_freight_type / dim_weather : star schema for Power BI (see star_schema.py)
 """
 
+
+from __future__ import annotations
 import json
 import os
 import sqlite3
 from datetime import datetime, timezone
 
 import pandas as pd
+
+from pipeline.star_schema import build_star_schema
 
 DEFAULT_DB = os.path.join(os.path.dirname(__file__), "..", "data", "freight.db")
 
@@ -71,10 +77,14 @@ def load(df: pd.DataFrame, dq_report: dict | None = None, db_path: str | None = 
     )
     metrics["on_time_pct"] = (metrics["on_time_count"] / metrics["total_shipments"] * 100).round(1)
 
+    star = build_star_schema(df)
+
     # One transaction: either the whole load lands or none of it does
     with sqlite3.connect(db_path) as conn:
         df_store.to_sql("shipments", conn, if_exists="replace", index=False)
         metrics.to_sql("shipment_metrics", conn, if_exists="replace", index=False)
+        for name, table in star.items():
+            table.to_sql(name, conn, if_exists="replace", index=False)
 
         for name, target in INDEXES.items():
             conn.execute(f"CREATE INDEX IF NOT EXISTS {name} ON {target}")
@@ -98,5 +108,6 @@ def load(df: pd.DataFrame, dq_report: dict | None = None, db_path: str | None = 
     conn.close()
 
     print(f"[load] shipments: {count:,} rows | shipment_metrics: {len(metrics):,} rows")
+    print(f"[load] star schema: fact_shipments + {len(star) - 1} dimensions")
     print(f"[load] indexes + views ({', '.join(VIEWS)}) created -> {db_path}")
     return db_path

@@ -119,3 +119,36 @@ def test_model_handles_unseen_category(clean):
     sample = df.iloc[0][ALL_FEATURES].to_dict()
     sample["carrier_id"] = "CR-999"
     assert 0 <= predict(model, sample)["delayed_probability"] <= 1
+
+
+# ── Star schema ──────────────────────────────────────────────────────────────
+def test_star_schema_integrity(db, clean):
+    df, _ = clean
+    with sqlite3.connect(db) as conn:
+        q = lambda s: conn.execute(s).fetchone()[0]
+        assert q("SELECT COUNT(*) FROM fact_shipments") == len(df)
+        # Every foreign key resolves (no orphan facts)
+        for fk, dim, pk in [("date_key", "dim_date", "date_key"),
+                            ("origin_location_key", "dim_location", "location_key"),
+                            ("destination_location_key", "dim_location", "location_key"),
+                            ("carrier_key", "dim_carrier", "carrier_key"),
+                            ("freight_type_key", "dim_freight_type", "freight_type_key"),
+                            ("weather_key", "dim_weather", "weather_key")]:
+            orphans = q(f"SELECT COUNT(*) FROM fact_shipments f LEFT JOIN {dim} d "
+                        f"ON f.{fk} = d.{pk} WHERE d.{pk} IS NULL")
+            assert orphans == 0, fk
+        # Dimension keys are unique; date dimension is a continuous calendar
+        assert q("SELECT COUNT(*) - COUNT(DISTINCT location_key) FROM dim_location") == 0
+        days = q("SELECT julianday(MAX(date)) - julianday(MIN(date)) + 1 FROM dim_date")
+        assert q("SELECT COUNT(*) FROM dim_date") == days
+
+
+def test_star_schema_matches_flat_table(db):
+    with sqlite3.connect(db) as conn:
+        star = pd.read_sql("""
+            SELECT c.carrier_id, ROUND(100.0 * AVG(1 - f.is_delayed), 1) AS on_time_pct
+            FROM fact_shipments f JOIN dim_carrier c USING (carrier_key)
+            GROUP BY c.carrier_id ORDER BY c.carrier_id""", conn)
+        flat = pd.read_sql("SELECT carrier_id, on_time_pct FROM v_carrier_scorecard "
+                           "ORDER BY carrier_id", conn)
+    pd.testing.assert_frame_equal(star, flat)

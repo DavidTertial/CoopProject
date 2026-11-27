@@ -20,3 +20,7 @@ __pycache__/
 
 # Local backups
 _backup/
+
+# Python virtual environments
+.venv/
+venv/

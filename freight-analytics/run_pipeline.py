@@ -17,6 +17,7 @@ from models.delay_predictor import train
 from pipeline.extract import extract
 from pipeline.load import load
 from pipeline.transform import transform
+from powerbi.export_for_powerbi import export as export_powerbi
 
 
 def main():
@@ -32,6 +33,7 @@ def main():
 
     print("\n[3/4] Loading into database...")
     db_path = load(df_clean, dq_report)
+    export_powerbi(db_path)
 
     print("\n[4/4] Training delay prediction model...")
     _, metrics = train(df_clean)

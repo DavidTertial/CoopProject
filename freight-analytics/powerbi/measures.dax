@@ -1,0 +1,96 @@
+// ============================================================================
+// Freight Analytics — DAX measures
+// Model: fact_shipments (one row per shipment) + dim_date, dim_location,
+//        dim_carrier, dim_freight_type, dim_weather. Setup: powerbi/README.md
+// Create a blank table named _Measures and add each measure to it.
+// ============================================================================
+
+// ── Core volume / service KPIs ───────────────────────────────────────────────
+Total Shipments =
+    COUNTROWS ( fact_shipments )
+
+Delayed Shipments =
+    SUM ( fact_shipments[is_delayed] )
+
+On-Time Shipments =
+    [Total Shipments] - [Delayed Shipments]
+
+On-Time % =
+    DIVIDE ( [On-Time Shipments], [Total Shipments] )
+
+Avg Delay When Late (days) =
+    CALCULATE (
+        AVERAGE ( fact_shipments[delay_days] ),
+        fact_shipments[is_delayed] = 1
+    )
+
+Total Delay Days =
+    SUM ( fact_shipments[delay_days] )
+
+Avg Distance (km) =
+    AVERAGE ( fact_shipments[distance_km] )
+
+Tonnes Moved =
+    DIVIDE ( SUM ( fact_shipments[weight_kg] ), 1000 )
+
+Cross-Border Share % =
+    DIVIDE (
+        CALCULATE ( [Total Shipments], fact_shipments[is_cross_border] = 1 ),
+        [Total Shipments]
+    )
+
+// ── Carrier benchmarking ─────────────────────────────────────────────────────
+// Network average ignores the carrier filter but keeps every other slicer.
+Network On-Time % =
+    CALCULATE ( [On-Time %], REMOVEFILTERS ( dim_carrier ) )
+
+On-Time vs Network (pts) =
+    ( [On-Time %] - [Network On-Time %] ) * 100
+
+Carrier Rank =
+    IF (
+        HASONEVALUE ( dim_carrier[carrier_id] ),
+        RANKX ( ALL ( dim_carrier[carrier_id] ), [On-Time %], , DESC, DENSE )
+    )
+
+// ── Time intelligence (requires dim_date marked as Date table) ───────────────
+On-Time % PY =
+    CALCULATE ( [On-Time %], SAMEPERIODLASTYEAR ( dim_date[date] ) )
+
+On-Time % YoY (pts) =
+    IF ( NOT ISBLANK ( [On-Time % PY] ), ( [On-Time %] - [On-Time % PY] ) * 100 )
+
+Shipments PY =
+    CALCULATE ( [Total Shipments], SAMEPERIODLASTYEAR ( dim_date[date] ) )
+
+Shipments YoY % =
+    DIVIDE ( [Total Shipments] - [Shipments PY], [Shipments PY] )
+
+On-Time % Rolling 3M =
+    CALCULATE (
+        [On-Time %],
+        DATESINPERIOD ( dim_date[date], MAX ( dim_date[date] ), -3, MONTH )
+    )
+
+Shipments YTD =
+    TOTALYTD ( [Total Shipments], dim_date[date] )
+
+Winter On-Time % =
+    CALCULATE ( [On-Time %], dim_date[is_winter] = 1 )
+
+Winter Penalty (pts) =
+    ( CALCULATE ( [On-Time %], dim_date[is_winter] = 0 ) - [Winter On-Time %] ) * 100
+
+// ── Role-playing location: destination view ──────────────────────────────────
+// Active relationship = origin. These switch to the inactive destination one.
+Inbound Shipments =
+    CALCULATE (
+        [Total Shipments],
+        USERELATIONSHIP ( fact_shipments[destination_location_key], dim_location[location_key] )
+    )
+
+Inbound On-Time % =
+    CALCULATE (
+        [On-Time %],
+        USERELATIONSHIP ( fact_shipments[destination_location_key], dim_location[location_key] )
+    )

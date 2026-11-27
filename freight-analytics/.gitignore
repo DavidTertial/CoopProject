@@ -7,3 +7,5 @@ models/model_metrics.json
 __pycache__/
 .pytest_cache/
 .DS_Store
+powerbi/data/
+*.pbix.bak
